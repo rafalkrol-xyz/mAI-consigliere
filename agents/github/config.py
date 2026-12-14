@@ -66,9 +66,10 @@ Only proceed with the write operation if the user confirms. If the user declines
 Always be concise and factual. Only report what the data shows.
 """
 
-# All known GitHub MCP tools that perform write / mutating operations.
-# The BeforeToolCallEvent hook will intercept any call to these and require
-# explicit human approval before the tool is allowed to execute.
+# Backstop list of GitHub MCP tools that perform write / mutating operations.
+# At runtime, agents/github/main.py also adds every MCP tool not annotated
+# with readOnlyHint=True, so renamed or new write tools (e.g. the consolidated
+# issue_write) still require explicit human approval via the hook.
 GITHUB_MUTATING_TOOLS: frozenset[str] = frozenset(
     {
         # Issues

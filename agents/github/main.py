@@ -7,7 +7,7 @@ from strands import Agent, tool
 from strands.types.interrupt import InterruptResponseContent
 
 from mcp.client.streamable_http import streamable_http_client
-from strands.tools.mcp import MCPClient
+from strands.tools.mcp import MCPAgentTool, MCPClient
 from strands_tools import handoff_to_user
 
 from agents.hooks import MutationApprovalHook, PauseDisplayForInputHook
@@ -29,6 +29,20 @@ def _get_mcp_client() -> MCPClient:
             http_client=httpx.AsyncClient(headers={"Authorization": f"Bearer {token}"}),
         )
     )
+
+
+def _mutating_tool_names(mcp_tools: list[MCPAgentTool]) -> frozenset[str]:
+    """Return names of tools that need approval: any not declared read-only.
+
+    Fails closed: a tool without a readOnlyHint annotation is treated as
+    mutating, so renamed or newly added server tools can't skip approval.
+    """
+    unmarked = {
+        t.tool_name
+        for t in mcp_tools
+        if not (t.mcp_tool.annotations and t.mcp_tool.annotations.readOnlyHint)
+    }
+    return GITHUB_MUTATING_TOOLS | unmarked
 
 
 @tool
@@ -63,7 +77,7 @@ def github_assistant(query: str) -> str:
                 # mutating tool call before execution regardless of whether
                 # the agent called handoff_to_user first.
                 hooks=[
-                    MutationApprovalHook(GITHUB_MUTATING_TOOLS),
+                    MutationApprovalHook(_mutating_tool_names(mcp_tools)),
                     PauseDisplayForInputHook(frozenset({"handoff_to_user"})),
                 ],
                 callback_handler=None,
