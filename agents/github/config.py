@@ -6,12 +6,12 @@ from strands.models import BedrockModel
 
 GITHUB_ASSISTANT_MODEL = BedrockModel(
     # eu.anthropic.claude-opus-4-6-v1
-    # eu.anthropic.claude-sonnet-4-6
+    # eu.anthropic.claude-sonnet-5
     # eu.anthropic.claude-haiku-4-5-20251001-v1:0
     # eu.amazon.nova-2-lite-v1:0
     # qwen.qwen3-235b-a22b-2507-v1:0
     # qwen.qwen3-coder-30b-a3b-v1:0
-    model_id="eu.anthropic.claude-sonnet-4-6"
+    model_id="eu.anthropic.claude-sonnet-5"
 )
 
 CLIENT_ID = "178c6fc778ccc68e1d6a"  # GitHub CLI's public client_id
@@ -66,9 +66,10 @@ Only proceed with the write operation if the user confirms. If the user declines
 Always be concise and factual. Only report what the data shows.
 """
 
-# All known GitHub MCP tools that perform write / mutating operations.
-# The BeforeToolCallEvent hook will intercept any call to these and require
-# explicit human approval before the tool is allowed to execute.
+# Backstop list of GitHub MCP tools that perform write / mutating operations.
+# At runtime, agents/github/main.py also adds every MCP tool not annotated
+# with readOnlyHint=True, so renamed or new write tools (e.g. the consolidated
+# issue_write) still require explicit human approval via the hook.
 GITHUB_MUTATING_TOOLS: frozenset[str] = frozenset(
     {
         # Issues

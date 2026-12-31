@@ -44,7 +44,7 @@ def test_hook_cancels_on_rejection():
 
     hook.require_approval(event)
 
-    assert event.cancel_tool == "Operation cancelled by user."
+    assert "explicitly declined" in event.cancel_tool
 
 
 @pytest.mark.parametrize("yes_input", ["y", "Y", "yes", " YES ", "yEs"])
@@ -70,4 +70,4 @@ def test_hook_cancels_on_empty_or_random_input(bad_input: str) -> None:
 
     hook.require_approval(event)
 
-    assert event.cancel_tool == "Operation cancelled by user."
+    assert "explicitly declined" in event.cancel_tool

@@ -14,6 +14,7 @@ This document provides essential information for AI coding agents working in thi
 - **Agent Framework**: [Strands Agents](https://strandsagents.com/) (`strands-agents[otel]`) — provides the `Agent` class, `@tool` decorator, MCP client integration, hooks system, and OpenTelemetry support
 - **Agent Tools**: `strands-agents-tools` — pre-built tools (e.g. `file_read`, `file_write`, `editor`, `handoff_to_user`)
 - **LLM Backend**: Amazon Bedrock (via `strands.models.BedrockModel`)
+- **CLI Rendering**: [`rich`](https://rich.readthedocs.io/) — welcome banner, thinking spinner, and streamed Markdown rendering (see `agents/consigliere/cli.py`)
 
 ## Build, Lint & Test Commands
 
@@ -53,6 +54,28 @@ uv run pytest tests/agents/github/test_auth.py
 
 # Run with verbose output and showing print statements
 uv run pytest -sv
+```
+
+### Searching the Codebase
+Use `rg` (ripgrep) instead of `grep` when available — it respects `.gitignore`, skips binary/`.venv` noise by default, and is significantly faster. Fall back to `grep` only if `rg` is not installed.
+
+```bash
+# Search for a symbol across the repo
+rg "MutationApprovalHook"
+
+# Restrict to Python files
+rg -t py "def run_app"
+```
+
+### Running Python one-liners
+Don't invoke a bare `python`/`python3` — it may resolve to a system interpreter outside the project's venv (missing dependencies, wrong version). Use `uv run python -c "..."` instead, which runs inside the project's managed environment.
+
+```bash
+# Correct: runs with project deps + Python 3.14
+uv run python -c "import agents.consigliere.main"
+
+# Avoid: may hit a stray system Python
+python -c "import agents.consigliere.main"
 ```
 
 ### Linting & Formatting
@@ -103,9 +126,11 @@ mAI-consigliere/
 ├── README.md                  # Project documentation
 ├── agents/
 │   ├── __init__.py
-│   ├── hooks.py               # MutationApprovalHook — human-in-the-loop safety hook
+│   ├── hooks.py               # MutationApprovalHook (approval gate) + PauseDisplayForInputHook
+│   ├── user_input.py          # ask_user() / input guard: pauses the Rich display around prompts
 │   ├── consigliere/           # Orchestrator agent package
 │   │   ├── __init__.py
+│   │   ├── cli.py             # Rich streaming callback handler + welcome banner rendering
 │   │   ├── config.py          # Model selection + system prompt for the orchestrator
 │   │   └── main.py            # Orchestrator Agent setup + interactive loop
 │   ├── github/                # GitHub specialist agent package (MCP-backed)
@@ -129,8 +154,11 @@ mAI-consigliere/
 └── tests/                     # Unit tests
     ├── agents/
     │   ├── test_hooks.py      # Tests for shared MutationApprovalHook
+    │   ├── consigliere/
+    │   │   └── test_cli.py    # Tests for RichStreamingCallbackHandler + render_banner
     │   ├── github/
-    │   │   └── test_auth.py   # Tests for GitHub auth flow
+    │   │   ├── test_auth.py   # Tests for GitHub auth flow
+    │   │   └── test_main.py   # Tests for MCP client factory + mutating-tool detection
     │   ├── jira/
     │   │   └── test_auth.py   # Tests for Jira auth provider
     │   └── korean/
@@ -142,6 +170,8 @@ mAI-consigliere/
 
 ### Orchestrator (`agents/consigliere/`)
 The orchestrator is a Strands `Agent` instance managed by the `run_app()` function in `agents/consigliere/main.py`. It holds the strategic system prompt and routes user requests to specialist agents by calling them as tools.
+
+CLI presentation (welcome banner, thinking spinner, streamed Markdown rendering) lives in `agents/consigliere/cli.py`, kept separate from the agent/routing logic in `main.py`. `RichStreamingCallbackHandler` is passed to `create_consigliere()` as the Strands `callback_handler` — it shows a spinner until the first token arrives, then re-renders the growing response buffer as `rich.markdown.Markdown` inside a `rich.live.Live` block on every token.
 
 ### Specialist Agents (`agents/github/`, `agents/jira/`, `agents/korean/`)
 Each specialist is implemented as a **`@tool`-decorated function** in its respective `main.py`. These functions internally create a fresh `Agent` for every invocation. This keeps agents stateless and avoids shared mutable state.
@@ -183,16 +213,25 @@ def mcp_assistant(query: str) -> str:
 ```
 
 ### Human-in-the-loop / Mutation Approval
-`agents/hooks.py` provides `MutationApprovalHook`, a Strands `HookProvider` that intercepts every **mutating** tool call (e.g. creating/updating GitHub issues) before execution and prompts the user for explicit approval via stdin. It is the code-enforcement layer — it fires even if the agent's system prompt fails to ask for consent.
+`agents/hooks.py` provides `MutationApprovalHook`, a Strands `HookProvider` that intercepts every **mutating** tool call (e.g. creating/updating GitHub issues) before execution and raises an interrupt; the specialist then asks the user for explicit approval. It is the code-enforcement layer — it fires even if the agent's system prompt fails to ask for consent.
+
+**Decide what counts as mutating at runtime, failing closed.** MCP servers rename and consolidate tools (GitHub's `create_issue` became `issue_write`), so a hardcoded list goes stale silently. The GitHub agent passes `_mutating_tool_names(mcp_tools)`: its static `GITHUB_MUTATING_TOOLS` backstop plus every MCP tool **not** annotated `readOnlyHint=True`. Follow this pattern for any new MCP-backed specialist that writes.
 
 ```python
 from agents.hooks import MutationApprovalHook
 
 agent = Agent(
     ...,
-    hooks=[MutationApprovalHook(MUTATING_TOOLS)],  # frozenset of tool names
+    hooks=[MutationApprovalHook(_mutating_tool_names(mcp_tools))],
 )
 ```
+
+### Prompting the user while the CLI is rendering
+The orchestrator keeps a Rich `Live` block (spinner / streamed Markdown) on screen for the whole turn, and it overwrites any plain `input()`. So:
+
+- **Specialists never call `input()` directly.** Use `agents.user_input.ask_user(prompt, details=...)`. Keep `prompt` a single short line and put multi-line context in `details`, otherwise readline/libedit garbles the redraw.
+- **Tools that read the terminal themselves** (e.g. `handoff_to_user`) get `PauseDisplayForInputHook(frozenset({"<tool name>"}))` in the agent's `hooks`.
+- `run_app()` registers `RichStreamingCallbackHandler.paused` via `set_input_guard()`; outside the CLI the guard is a no-op.
 
 ## Authentication
 
@@ -309,7 +348,8 @@ def my_assistant(query: str) -> str:
    - Implement the agent as a `@tool`-decorated function (see Agent Architecture above)
    - Add the tool to the orchestrator's `tools=[...]` list in `main.py`
    - If the agent needs MCP, follow the pattern in `agents/github/` or `agents/jira/`
-   - If the agent performs mutations, add `MutationApprovalHook` (see `agents/github/main.py`)
+   - If the agent performs mutations, add `MutationApprovalHook` with a fail-closed tool set (see `_mutating_tool_names` in `agents/github/main.py`)
+   - If the agent prompts the user, use `ask_user()` and/or `PauseDisplayForInputHook` (see above)
 
 3. **When Modifying Code**
    - Preserve existing naming conventions
