@@ -23,7 +23,18 @@ def input_guard() -> AbstractContextManager[object]:
     return _input_guard()
 
 
-def ask_user(prompt: str) -> str:
-    """Prompt the user on stdin, pausing any registered live display."""
+def ask_user(prompt: str, details: str | None = None) -> str:
+    """Prompt the user on stdin, pausing any registered live display.
+
+    Args:
+        prompt: Single-line prompt passed to input(). Keep it short and
+            newline-free so readline/libedit can redraw it correctly.
+        details: Optional multi-line context printed before the prompt.
+
+    Returns:
+        The user's raw response.
+    """
     with _input_guard():
+        if details:
+            print(details)
         return input(prompt)

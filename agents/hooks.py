@@ -37,7 +37,10 @@ class MutationApprovalHook(HookProvider):
             reason={"tool": event.tool_use["name"], "input": event.tool_use["input"]},
         )
         if str(approval).strip().lower() not in ("y", "yes"):
-            event.cancel_tool = "Operation cancelled by user."
+            event.cancel_tool = (
+                "The user was shown this operation at the approval prompt and "
+                "explicitly declined it. Do not retry unless the user asks again."
+            )
 
 
 class PauseDisplayForInputHook(HookProvider):

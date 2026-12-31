@@ -99,10 +99,12 @@ def github_assistant(query: str) -> str:
                             interrupt.reason.get("input", {}), indent=2
                         )
                         user_input = ask_user(
-                            f"\n⚠️  GitHub write operation requested:\n"
-                            f"  Tool : {tool_name}\n"
-                            f"  Input: {tool_input}\n"
-                            f"Approve? (y/N): "
+                            "Approve? (y/N): ",
+                            details=(
+                                f"\n⚠️  GitHub write operation requested:\n"
+                                f"  Tool : {tool_name}\n"
+                                f"  Input: {tool_input}"
+                            ),
                         )
                         responses.append(
                             {
