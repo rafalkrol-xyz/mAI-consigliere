@@ -126,7 +126,8 @@ mAI-consigliere/
 ├── README.md                  # Project documentation
 ├── agents/
 │   ├── __init__.py
-│   ├── hooks.py               # MutationApprovalHook — human-in-the-loop safety hook
+│   ├── hooks.py               # MutationApprovalHook (approval gate) + PauseDisplayForInputHook
+│   ├── user_input.py          # ask_user() / input guard: pauses the Rich display around prompts
 │   ├── consigliere/           # Orchestrator agent package
 │   │   ├── __init__.py
 │   │   ├── cli.py             # Rich streaming callback handler + welcome banner rendering
@@ -156,7 +157,8 @@ mAI-consigliere/
     │   ├── consigliere/
     │   │   └── test_cli.py    # Tests for RichStreamingCallbackHandler + render_banner
     │   ├── github/
-    │   │   └── test_auth.py   # Tests for GitHub auth flow
+    │   │   ├── test_auth.py   # Tests for GitHub auth flow
+    │   │   └── test_main.py   # Tests for MCP client factory + mutating-tool detection
     │   ├── jira/
     │   │   └── test_auth.py   # Tests for Jira auth provider
     │   └── korean/
@@ -211,16 +213,25 @@ def mcp_assistant(query: str) -> str:
 ```
 
 ### Human-in-the-loop / Mutation Approval
-`agents/hooks.py` provides `MutationApprovalHook`, a Strands `HookProvider` that intercepts every **mutating** tool call (e.g. creating/updating GitHub issues) before execution and prompts the user for explicit approval via stdin. It is the code-enforcement layer — it fires even if the agent's system prompt fails to ask for consent.
+`agents/hooks.py` provides `MutationApprovalHook`, a Strands `HookProvider` that intercepts every **mutating** tool call (e.g. creating/updating GitHub issues) before execution and raises an interrupt; the specialist then asks the user for explicit approval. It is the code-enforcement layer — it fires even if the agent's system prompt fails to ask for consent.
+
+**Decide what counts as mutating at runtime, failing closed.** MCP servers rename and consolidate tools (GitHub's `create_issue` became `issue_write`), so a hardcoded list goes stale silently. The GitHub agent passes `_mutating_tool_names(mcp_tools)`: its static `GITHUB_MUTATING_TOOLS` backstop plus every MCP tool **not** annotated `readOnlyHint=True`. Follow this pattern for any new MCP-backed specialist that writes.
 
 ```python
 from agents.hooks import MutationApprovalHook
 
 agent = Agent(
     ...,
-    hooks=[MutationApprovalHook(MUTATING_TOOLS)],  # frozenset of tool names
+    hooks=[MutationApprovalHook(_mutating_tool_names(mcp_tools))],
 )
 ```
+
+### Prompting the user while the CLI is rendering
+The orchestrator keeps a Rich `Live` block (spinner / streamed Markdown) on screen for the whole turn, and it overwrites any plain `input()`. So:
+
+- **Specialists never call `input()` directly.** Use `agents.user_input.ask_user(prompt, details=...)`. Keep `prompt` a single short line and put multi-line context in `details`, otherwise readline/libedit garbles the redraw.
+- **Tools that read the terminal themselves** (e.g. `handoff_to_user`) get `PauseDisplayForInputHook(frozenset({"<tool name>"}))` in the agent's `hooks`.
+- `run_app()` registers `RichStreamingCallbackHandler.paused` via `set_input_guard()`; outside the CLI the guard is a no-op.
 
 ## Authentication
 
@@ -337,7 +348,8 @@ def my_assistant(query: str) -> str:
    - Implement the agent as a `@tool`-decorated function (see Agent Architecture above)
    - Add the tool to the orchestrator's `tools=[...]` list in `main.py`
    - If the agent needs MCP, follow the pattern in `agents/github/` or `agents/jira/`
-   - If the agent performs mutations, add `MutationApprovalHook` (see `agents/github/main.py`)
+   - If the agent performs mutations, add `MutationApprovalHook` with a fail-closed tool set (see `_mutating_tool_names` in `agents/github/main.py`)
+   - If the agent prompts the user, use `ask_user()` and/or `PauseDisplayForInputHook` (see above)
 
 3. **When Modifying Code**
    - Preserve existing naming conventions
